@@ -7,7 +7,7 @@ React (Vite) dashboard over Supabase, hosted on AWS Amplify from GitHub.
 - `src/` – the app. `amplify.yml` – Amplify build spec
 
 ## Setup order
-1. Supabase SQL editor: run `db/dashboard.sql`, then Settings > API > Exposed schemas > add `dashboard`.
+1. Supabase SQL editor: run `db/dashboard.sql`, then `db/auth_policies.sql` (SSO viewer allowlist; add viewers with an insert into dashboard.viewers), then Settings > API > Exposed schemas > add `dashboard`.
 2. Run the backfill/snapshot lines at the bottom of that file, then schedule the nightly job (needs the pg_cron extension).
 3. Apps Script (bound to the sheet): paste `apps-script/loader.gs`, set Script Properties
    `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`, run `loadDashboard` once, then add a daily trigger.
@@ -25,4 +25,3 @@ React (Vite) dashboard over Supabase, hosted on AWS Amplify from GitHub.
     terraform init && terraform plan && terraform apply
 The repo must exist and contain this code first. After the first apply, trigger the first build
 (Amplify console > the app > main > Run job, or push a commit); later pushes to `main` redeploy.
-Optional: set `basic_auth = "user:password"` to put a login in front of the site.

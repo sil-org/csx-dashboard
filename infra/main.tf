@@ -11,10 +11,9 @@ resource "aws_amplify_app" "dashboard" {
   environment_variables = {
     VITE_SUPABASE_URL      = var.supabase_url
     VITE_SUPABASE_ANON_KEY = var.supabase_anon_key
+    VITE_SSO_PROVIDER_ID   = var.sso_provider_id
   }
 
-  enable_basic_auth      = var.basic_auth != null
-  basic_auth_credentials = var.basic_auth == null ? null : base64encode(var.basic_auth)
 
   # Single-page-app fallback (harmless now, needed if routes are added later).
   custom_rule {

@@ -34,9 +34,7 @@ variable "supabase_anon_key" {
   sensitive   = true
 }
 
-variable "basic_auth" {
-  description = "Optional 'username:password' to put basic auth in front of the whole site. null = public."
+variable "sso_provider_id" {
+  description = "Supabase SSO provider ID the dashboard signs in with (not secret)."
   type        = string
-  default     = null
-  sensitive   = true
 }

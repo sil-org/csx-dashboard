@@ -3,4 +3,4 @@
 github_repository = "https://github.com/OWNER/REPO"
 supabase_url      = "https://YOUR-PROJECT.supabase.co"
 # supabase_anon_key = "..."
-# basic_auth        = "viewer:choose-a-strong-password"
+sso_provider_id = "PASTE-SSO-PROVIDER-ID"   # from: select id from auth.sso_providers
