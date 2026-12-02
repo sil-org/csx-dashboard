@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (git-ignored). Put the secrets in env vars instead if you prefer:
+#   export TF_VAR_github_token=...   export TF_VAR_supabase_anon_key=...
+github_repository = "https://github.com/OWNER/REPO"
+supabase_url      = "https://YOUR-PROJECT.supabase.co"
+# supabase_anon_key = "..."
+# basic_auth        = "viewer:choose-a-strong-password"

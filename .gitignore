@@ -1,5 +1,13 @@
-node_modules/
-dist/
+node_modules
+dist
 .env
-.env.local
-*.local
+.env.*
+!.env.example
+
+# terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log

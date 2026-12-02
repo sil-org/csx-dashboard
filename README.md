@@ -1,26 +1,28 @@
-# SIL App Template
+# Workspace Dashboard
 
-Reusable starting point for internal SIL staff tools: React + Vite + Tailwind frontend, Supabase (Postgres + Auth + RLS) backend, transactional email via Resend, deployed to AWS Amplify Hosting connected directly to this repo. Extracted from btc-abstracts.
+React (Vite) dashboard over Supabase, hosted on AWS Amplify from GitHub.
 
-## What's included
+- `db/dashboard.sql` – everything in its own `dashboard` schema: tables, nightly snapshot + read functions, read-only RLS
+- `apps-script/loader.gs` – pushes the Google Sheet "DashBoard" tab to Supabase daily
+- `src/` – the app. `amplify.yml` – Amplify build spec
 
-- **Frontend**: React 18 + Vite + React Router + Tailwind
-- **Auth**: Google OAuth via Supabase, with a `profiles` table decoupled from `auth.users` so one person can link multiple Google accounts to one identity (`src/lib/auth.js`, `src/context/AuthContext.jsx`)
-- **Authorization**: a `role` enum (`member` / `admin`) enforced via Postgres RLS policies and a `RequireAuth role="admin"` route guard (`src/components/RequireAuth.jsx`)
-- **SIL-staff-only access**: enforced either at the Google OAuth consent screen (Internal apps, sil.org Workspace) or inside the `resolve_profile()` Postgres function — see SETUP.md step 2
-- **Menu layout**: `src/components/AppLayout.jsx` is a left sidebar shell — nav links (with optional expandable sub-sections and `adminOnly` gating), a mobile hamburger toggle, and sign-out. Links are data, not markup — edit `src/navLinks.js` and every page that renders `<AppLayout links={getLinks()}>` picks up the change. `Dashboard.jsx` and `admin/Dashboard.jsx` already use it as a working example.
-- **Deploy**: AWS Amplify Hosting is connected directly to this repo and builds + deploys the frontend on every push to main, using `amplify.yml`. A GitHub Actions workflow (`.github/workflows/deploy.yml`) separately deploys Supabase Edge Functions.
-- **Feedback widget**: floating button (`src/components/FeedbackWidget.jsx`) with a 1-5 smiley rating + free-text comment, emailed via a Resend-backed edge function (`supabase/functions/send-email`) — rendered by default on `Dashboard.jsx`; sending just won't work until Resend is wired up, see SETUP.md step 5.
-- **Branding**: official SIL colors wired into `tailwind.config.js` (`brand.DEFAULT`/`brand.dark`/`brand.accent` plus the full `sil.*` palette), sourced from the SIL Brand Resource Center. `public/sil-logo.png` is the official SIL wordmark, used on the sign-in page (`Home.jsx`) and the `AppLayout` sidebar header; `public/favicon.png` is the current flat two-tone SIL mark, square-padded for the browser tab icon. Typography follows SIL's brand guide: Source Sans 3 is the default body/UI font, and Playfair Display (SIL's headline serif) is available via the `font-display` class for headings — loaded from Google Fonts in `index.html`. SIL's guide also lists Lora for body copy, but this template uses Source Sans 3 for body text throughout instead, per preference.
+## Setup order
+1. Supabase SQL editor: run `db/dashboard.sql`, then Settings > API > Exposed schemas > add `dashboard`.
+2. Run the backfill/snapshot lines at the bottom of that file, then schedule the nightly job (needs the pg_cron extension).
+3. Apps Script (bound to the sheet): paste `apps-script/loader.gs`, set Script Properties
+   `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`, run `loadDashboard` once, then add a daily trigger.
+4. Deploy the app (below). To remove the dashboard's data: `drop schema dashboard cascade;`
 
-## Using this template
+## Local
+    cp .env.example .env   # fill in URL + anon key
+    npm install && npm run dev
 
-1. Create a new repo from this template ("Use this template" on GitHub, or `gh repo create my-app --template kode-monki/sil-app-template`)
-2. Rename `"name"` in `package.json` and the `<title>` in `index.html`
-3. Follow SETUP.md top to bottom
-4. Add your app's own tables in a new `supabase/*.sql` file — reference `profiles(id)` as the identity, not `auth.users`
-5. Edit `src/navLinks.js` for your app's real pages, and build out `src/pages/Dashboard.jsx` and `src/pages/admin/Dashboard.jsx` into your actual app
-
-## What's deliberately left out
-
-No rich text editor or file upload code is included — those were specific to btc-abstracts. Add them per-project as needed (Supabase Edge Functions are a good place for server-side work; see `supabase/functions/README.md`).
+## Amplify hosting (Terraform, `infra/`)
+    cd infra
+    cp terraform.tfvars.example terraform.tfvars   # fill in repo URL + Supabase URL
+    export TF_VAR_github_token=...                 # GitHub PAT (repo + admin:repo_hook)
+    export TF_VAR_supabase_anon_key=...            # anon key only
+    terraform init && terraform plan && terraform apply
+The repo must exist and contain this code first. After the first apply, trigger the first build
+(Amplify console > the app > main > Run job, or push a commit); later pushes to `main` redeploy.
+Optional: set `basic_auth = "user:password"` to put a login in front of the site.
