@@ -24,7 +24,7 @@ export default function Gate({ children }) {
     setMsg(null);
     const providerId = import.meta.env.VITE_SSO_PROVIDER_ID;
     const { error } = await supabase.auth.signInWithSSO({
-      providerId, options: { redirectTo: window.location.origin },
+      providerId, options: { redirectTo: `${window.location.origin}/auth/callback` },
     });
     if (error) setMsg(error.message);
   };
