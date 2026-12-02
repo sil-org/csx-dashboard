@@ -1,10 +1,10 @@
 resource "aws_amplify_app" "dashboard" {
   name         = var.app_name
-  repository   = var.github_repository
-  access_token = var.github_token
   platform     = "WEB"
 
-  # build_spec is left unset on purpose: Amplify uses amplify.yml from the repo root.
+  # The GitHub connection was made in the Amplify console (GitHub App / OAuth), so Terraform
+  # does not manage the repository or any token. This app is brought under Terraform with
+  # `terraform import` (see README). `name` must match the app's name in the console.
 
   enable_branch_auto_build = true
 
@@ -20,6 +20,10 @@ resource "aws_amplify_app" "dashboard" {
     source = "</^[^.]+$|\\.(?!(css|gif|ico|jpg|js|png|txt|svg|woff|woff2|ttf|map|json|webp)$)([^.]+$)/>"
     target = "/index.html"
     status = "200"
+  }
+
+  lifecycle {
+    ignore_changes = [repository, access_token, oauth_token, build_spec]
   }
 }
 

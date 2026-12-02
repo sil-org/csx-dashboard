@@ -8,20 +8,9 @@ variable "app_name" {
   default = "workspace-dashboard"
 }
 
-variable "github_repository" {
-  description = "Full HTTPS URL of the repo, e.g. https://github.com/OWNER/REPO"
-  type        = string
-}
-
 variable "github_branch" {
   type    = string
   default = "main"
-}
-
-variable "github_token" {
-  description = "GitHub personal access token Amplify uses to read the repo and create its webhook. Pass via TF_VAR_github_token, never commit it."
-  type        = string
-  sensitive   = true
 }
 
 variable "supabase_url" {

@@ -4,7 +4,7 @@
  * that runs loadDashboard() after your existing daily update.
  *
  * Script properties (Project settings > Script properties):
- *   SUPABASE_URL          e.g. https://xxxx.supabase.co
+ *   SUPABASE_URL          e.g. https://lxomebvymgolbzgkxqgu.supabase.co 
  *   SUPABASE_SERVICE_KEY  service-role key (never put this in the dashboard front end)
  *
  * Values are found by LABEL, not fixed cell address, so moving blocks around is fine
@@ -14,7 +14,9 @@ const SHEET = 'DashBoard';
 const C = { acct: 1, storage: 4, inbound: 8, sco: 12 }; // 0-based: B, E, I, M
 
 function loadDashboard() {
-  const sh = SpreadsheetApp.getActive().getSheetByName(SHEET);
+  const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
+  const ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+  const sh = ss.getSheetByName(SHEET);
   const v = sh.getDataRange().getDisplayValues();
   const num = s => { const n = parseFloat(String(s).replace(/,/g, '')); return isNaN(n) ? null : n; };
   const rows = [];

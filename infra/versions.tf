@@ -7,8 +7,8 @@ terraform {
     }
   }
 
-  # The state file contains the GitHub token, so don't keep it on a laptop long-term.
-  # Recommended: an S3 backend (encrypted bucket, versioning on). Uncomment and fill in:
+  # Recommended: an S3 backend (encrypted bucket, versioning on) instead of local state.
+  # Uncomment and fill in:
   # backend "s3" {
   #   bucket  = "YOUR-STATE-BUCKET"
   #   key     = "workspace-dashboard/terraform.tfstate"

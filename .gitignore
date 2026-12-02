@@ -11,3 +11,6 @@ dist
 *.tfvars
 !*.tfvars.example
 crash.log
+
+# supabase CLI
+supabase/.temp/
