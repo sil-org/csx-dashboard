@@ -30,9 +30,13 @@ const STATUS_LABEL = { new: 'New', open: 'Open', waiting: 'Waiting', paused: 'Pa
 
 const COLORS = {
   blue: '#005CB9', cyan: '#00A7E1', violet: '#93358D', orange: '#FF6B00', green: '#509E2F', yellow: '#FFB71B',
+  red: '#D92D20', grey: '#E5E8EC',
 };
 const SERIES_COLORS = [COLORS.blue, COLORS.cyan, COLORS.violet, COLORS.orange, COLORS.green, COLORS.yellow];
 const withFill = (list, palette = SERIES_COLORS) => list.map((d, i) => ({ ...d, fill: palette[i % palette.length] }));
+
+const STORAGE_QUOTA_TB = 100;
+const usageColor = pct => pct > 85 ? COLORS.red : pct >= 70 ? COLORS.yellow : COLORS.green;
 
 // ---- small chart building blocks, each wired for real hover (value + %) ----
 
@@ -193,6 +197,27 @@ function Donut({ data, colors = SERIES_COLORS, size = 150, centerValue, centerLa
   );
 }
 
+// Small quota donut: used (color-coded by % full) vs free (grey). Used by the Google Storage KPI tile.
+function UsageDonut({ used, quota, size = 60 }) {
+  const pct = quota ? (used / quota) * 100 : 0;
+  const color = usageColor(pct);
+  const data = [{ name: 'Used', value: used }, { name: 'Free', value: Math.max(quota - used, 0) }];
+  return (
+    <div className="kpi-storage-donut" style={{ width: size, height: size }}>
+      <ResponsiveContainer width={size} height={size}>
+        <PieChart>
+          <Pie data={data} dataKey="value" innerRadius={size * 0.36} outerRadius={size * 0.5}
+               startAngle={90} endAngle={-270} stroke="none" isAnimationActive={false}>
+            <Cell fill={color} />
+            <Cell fill={COLORS.grey} />
+          </Pie>
+        </PieChart>
+      </ResponsiveContainer>
+      <div className="kpi-storage-pct">{Math.round(pct)}%</div>
+    </div>
+  );
+}
+
 function Legend2({ items }) {
   return (
     <div className="legend-row-wrap">
@@ -205,6 +230,58 @@ function Legend2({ items }) {
   );
 }
 
+// Checkbox node whose own checked/indeterminate state is computed from its leaves.
+function ScopeCheckbox({ state, onChange, children, className }) {
+  return (
+    <label className={`scope-row ${className || ''}`}>
+      <input
+        type="checkbox"
+        checked={state === 'checked'}
+        ref={el => { if (el) el.indeterminate = state === 'indeterminate'; }}
+        onChange={e => onChange(e.target.checked)}
+      />
+      {children}
+    </label>
+  );
+}
+
+// Dropdown: SIL's area/organization/OU hierarchy, every node a checkbox, "Local" SCOs
+// pulled out of their geographic area into one combined "Local" group.
+function ScopeDropdown({ hierarchy, isAllSelected, nodeState, isOuChecked, toggleSet, label }) {
+  return (
+    <details className="scope-dropdown">
+      <summary>{label}</summary>
+      <div className="scope-panel">
+        <ScopeCheckbox className="scope-row-all" state={isAllSelected ? 'checked' : 'unchecked'}
+                        onChange={() => toggleSet(null, true)}>All areas</ScopeCheckbox>
+        {hierarchy.map(({ area, orgs }) => {
+          const areaOus = orgs.flatMap(o => o.ous);
+          return (
+            <div className="scope-area" key={area}>
+              <ScopeCheckbox state={nodeState(areaOus)} onChange={c => toggleSet(areaOus, c)}>{area}</ScopeCheckbox>
+              <div className="scope-orgs">
+                {orgs.map(({ org, ous }) => (
+                  <div className="scope-org" key={org}>
+                    <ScopeCheckbox state={nodeState(ous)} onChange={c => toggleSet(ous, c)}>{org}</ScopeCheckbox>
+                    {ous.length > 1 && (
+                      <div className="scope-ous">
+                        {ous.map(ou => (
+                          <ScopeCheckbox key={ou} className="scope-row-leaf" state={isOuChecked(ou) ? 'checked' : 'unchecked'}
+                                          onChange={c => toggleSet([ou], c)}>{ou}</ScopeCheckbox>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
+
 export default function App() {
   const [from, setFrom] = useState(daysAgo(90));
   const [to, setTo] = useState(iso(new Date()));
@@ -212,7 +289,8 @@ export default function App() {
   const [ouRows, setOuRows] = useState([]);
   const [sco, setSco] = useState([]);
   const [error, setError] = useState(null);
-  const [drill, setDrill] = useState([]); // [] -> areas, [area] -> orgs, [area, org] -> OUs
+  const [checkedOus, setCheckedOus] = useState(null); // null = everything selected; else Set(ou_code)
+  const [acctDrill, setAcctDrill] = useState(null); // null = Personal/Delegated/Functional/Service; 'Personal' = by type
 
   useEffect(() => {
     (async () => {
@@ -248,38 +326,100 @@ export default function App() {
   };
   const pctDelta = (f, l) => (f == null || l == null || f === 0) ? null : Math.round(((l - f) / f) * 1000) / 10;
 
-  // Drill-down: latest day of accounts_by_ou in range, grouped by the current level.
+  // SIL's area/organization/OU hierarchy, with every Local-type SCO pulled into one
+  // combined "Local" group instead of its geographic area.
+  const hierarchy = useMemo(() => {
+    const areas = {};
+    sco.forEach(s => {
+      const areaName = s.sco_type === 'Local' ? 'Local' : (s.area || 'Unmapped');
+      const orgName = (s.organization || s.ou_code).trim();
+      ((areas[areaName] ||= {})[orgName] ||= []).push(s.ou_code);
+    });
+    return Object.entries(areas)
+      .sort(([a], [b]) => a === 'Local' ? 1 : b === 'Local' ? -1 : a.localeCompare(b))
+      .map(([area, orgs]) => ({
+        area,
+        orgs: Object.entries(orgs).sort(([a], [b]) => a.localeCompare(b)).map(([org, ous]) => ({ org, ous })),
+      }));
+  }, [sco]);
+  const ouLookup = useMemo(() => Object.fromEntries(sco.map(s => [s.ou_code, s])), [sco]);
+  const allOus = useMemo(() => sco.map(s => s.ou_code), [sco]);
+  const isAllSelected = checkedOus === null;
+  const isOuChecked = ou => isAllSelected || checkedOus.has(ou);
+  const nodeState = list => {
+    if (isAllSelected) return 'checked';
+    const n = list.filter(ou => checkedOus.has(ou)).length;
+    return n === 0 ? 'unchecked' : n === list.length ? 'checked' : 'indeterminate';
+  };
+  // list === null resets to "all"; otherwise adds/removes every OU in list.
+  const toggleSet = (list, checked) => {
+    if (list === null) return setCheckedOus(null);
+    setCheckedOus(prev => {
+      const base = prev === null ? new Set(allOus) : new Set(prev);
+      list.forEach(ou => checked ? base.add(ou) : base.delete(ou));
+      return base.size === allOus.length ? null : base;
+    });
+  };
+  const focusOnly = list => setCheckedOus(list.length === allOus.length ? null : new Set(list));
+
+  // Which areas/orgs are (at least partly) present in the current selection — drives
+  // both the scope label and which level the "Accounts by SCO" chart breaks out by.
+  const scopeAreas = useMemo(() => {
+    if (isAllSelected) return hierarchy.map(h => h.area);
+    return hierarchy.filter(h => h.orgs.some(o => o.ous.some(ou => checkedOus.has(ou)))).map(h => h.area);
+  }, [hierarchy, isAllSelected, checkedOus]);
+  const scopeOrgs = useMemo(() => {
+    if (scopeAreas.length !== 1) return [];
+    const areaObj = hierarchy.find(h => h.area === scopeAreas[0]);
+    if (!areaObj) return [];
+    if (isAllSelected) return areaObj.orgs.map(o => o.org);
+    return areaObj.orgs.filter(o => o.ous.some(ou => checkedOus.has(ou))).map(o => o.org);
+  }, [hierarchy, scopeAreas, isAllSelected, checkedOus]);
+  const drillLevel = scopeAreas.length === 1 ? (scopeOrgs.length === 1 ? 'ou' : 'org') : 'area';
+
+  const scopeLabel = isAllSelected ? 'All areas'
+    : checkedOus.size === 0 ? 'Nothing selected'
+    : drillLevel === 'ou' ? `${scopeAreas[0]} › ${scopeOrgs[0]}`
+    : drillLevel === 'org' ? scopeAreas[0]
+    : `${checkedOus.size} SCO${checkedOus.size === 1 ? '' : 's'} selected`;
+
+  // Accounts by SCO: latest day of accounts_by_ou, restricted to the current selection
+  // and grouped at the level the selection implies (area / org / individual OU).
   const drillData = useMemo(() => {
     if (!ouRows.length) return [];
     const last = ouRows[ouRows.length - 1].as_of;
-    const lookup = Object.fromEntries(sco.map(s => [s.ou_code, s]));
-    const key = r => {
-      const s = lookup[r.dim] || {};
-      const area = s.area || 'Unmapped', org = (s.organization || r.dim).trim();
-      if (drill.length === 0) return area;
-      if (area !== drill[0]) return null;
-      if (drill.length === 1) return org;
-      return org === drill[1] ? r.dim : null;
-    };
     const acc = {};
     ouRows.filter(r => r.as_of === last).forEach(r => {
-      const k = key(r); if (k != null) acc[k] = (acc[k] || 0) + Number(r.value);
+      if (!isOuChecked(r.dim)) return;
+      const s = ouLookup[r.dim] || {};
+      const area = s.sco_type === 'Local' ? 'Local' : (s.area || 'Unmapped');
+      const org = (s.organization || r.dim).trim();
+      const k = drillLevel === 'area' ? area : drillLevel === 'org' ? org : r.dim;
+      acc[k] = (acc[k] || 0) + Number(r.value);
     });
     return Object.entries(acc).map(([name, value]) => ({ name, value }))
+      .filter(d => d.value > 0)
       .sort((a, b) => b.value - a.value);
-  }, [ouRows, sco, drill]);
+  }, [ouRows, ouLookup, drillLevel, isAllSelected, checkedOus]);
   const scopeTotal = drillData.reduce((a, b) => a + b.value, 0);
-  const scopeLabel = drill.length ? drill.join(' › ') : 'All areas';
 
-  // OU codes implied by the current drill-down (null = no filter). Drives licenses + helpdesk.
+  const onDrillBarClick = d => {
+    if (drillLevel === 'area') {
+      const areaObj = hierarchy.find(h => h.area === d.name);
+      if (areaObj) focusOnly(areaObj.orgs.flatMap(o => o.ous));
+    } else if (drillLevel === 'org') {
+      const areaObj = hierarchy.find(h => h.area === scopeAreas[0]);
+      const orgObj = areaObj?.orgs.find(o => o.org === d.name);
+      if (orgObj) focusOnly(orgObj.ous);
+    }
+  };
+
+  // OU codes implied by the current selection (null = no filter). Drives licenses + helpdesk.
   const selectedOus = useMemo(() => {
-    if (drill.length === 0) return null;
-    const list = sco
-      .filter(s => s.area === drill[0] &&
-        (drill.length < 2 || (s.organization || s.ou_code).trim() === drill[1]))
-      .map(s => s.ou_code);
+    if (isAllSelected) return null;
+    const list = [...checkedOus];
     return list.length ? list : ['__none__'];
-  }, [sco, drill]);
+  }, [isAllSelected, checkedOus]);
 
   const [lic, setLic] = useState({ series: [], latest: [] });
   const [hd, setHd] = useState({ series: [], byDesk: [] });
@@ -308,7 +448,7 @@ export default function App() {
     list.forEach(r => { (by[r.as_of] ||= { as_of: r.as_of })[r[keyField]] = Number(r[valField]); });
     return Object.values(by);
   };
-  const scope = drill.length ? ` — ${drill.join(' › ')}` : '';
+  const scope = isAllSelected ? '' : ` — ${scopeLabel}`;
   const licNames = [...new Set(lic.series.map(r => r.license_name))];
   const licTotal = lic.latest.reduce((a, r) => a + Number(r.active_count), 0);
   const openRows = hd.byDesk.filter(r => OPEN.includes(r.status));
@@ -329,20 +469,51 @@ export default function App() {
     return Object.entries(by).sort(([a], [b]) => a < b ? -1 : 1).map(([as_of, value]) => ({ as_of, value }));
   }, [hd.series]);
 
-  const acctSeries = series('accounts_personal');
+  // Google Accounts = Personal + Delegated + Functional + Service (+ any leftover other-by-type
+  // dims, rolled into "Other" so nothing is silently dropped from the KPI total).
+  const acctTotalSeries = useMemo(() => {
+    const by = {};
+    rows.filter(r => r.metric === 'accounts_personal' || r.metric === 'accounts_other_by_type')
+      .forEach(r => { by[r.as_of] = (by[r.as_of] || 0) + Number(r.value); });
+    return Object.entries(by).sort(([a], [b]) => a < b ? -1 : 1).map(([as_of, value]) => ({ as_of, value }));
+  }, [rows]);
+  const acctTopData = useMemo(() => {
+    const leftover = (latest('accounts_other_by_type', 'Admin') ?? 0)
+      + (latest('accounts_other_by_type', 'Machine') ?? 0)
+      + (latest('accounts_other_by_type', 'Other') ?? 0);
+    const list = [
+      { name: 'Personal', value: latest('accounts_personal') ?? 0 },
+      { name: 'Delegated', value: latest('accounts_other_by_type', 'Delegated') ?? 0 },
+      { name: 'Functional', value: latest('accounts_other_by_type', 'Functional') ?? 0 },
+      { name: 'Service', value: latest('accounts_other_by_type', 'Service (not in MA)') ?? 0 },
+    ];
+    if (leftover > 0) list.push({ name: 'Other', value: leftover });
+    return list.filter(d => d.value > 0).sort((a, b) => b.value - a.value);
+  }, [rows]);
+  const acctPersonalData = useMemo(() => (
+    ['Member', 'Employee', 'Volunteer', 'Contingent']
+      .map(name => ({ name, value: latest('accounts_personal_by_type', name) ?? 0 }))
+      .filter(d => d.value > 0)
+      .sort((a, b) => b.value - a.value)
+  ), [rows]);
+  const acctPanelData = acctDrill === 'Personal' ? acctPersonalData : acctTopData;
+  const acctPanelTotal = acctPanelData.reduce((a, b) => a + b.value, 0);
+  const onAcctBarClick = d => { if (!acctDrill && d.name === 'Personal') setAcctDrill('Personal'); };
+
   const storageSeriesAll = series('storage_tb');
   const storageTotalSeries = storageSeriesAll.map(r => ({ as_of: r.as_of, value: r.Total }));
-  const acctTypeSeries = series('accounts_personal_by_type');
+  const storageUsedTb = latest('storage_tb', 'Total') ?? 0;
+  const storagePct = STORAGE_QUOTA_TB ? (storageUsedTb / STORAGE_QUOTA_TB) * 100 : 0;
   const mailSeries = series('inbound_daily');
   const ticketTrendData = pivot(hd.series.filter(r => OPEN.includes(r.status)), 'status', 'ticket_count');
   const licSeriesPivot = pivot(lic.series, 'license_name', 'active_count');
   const storageLatestData = ['Email', 'Drive', 'Shared Drive', 'Photos'].map(name => ({ name, value: latest('storage_tb', name) ?? 0 }));
 
   const kpiDefs = [
-    { key: 'accounts', label: 'Personal accounts', color: COLORS.blue, data: acctSeries,
-      value: latest('accounts_personal'), base: first('accounts_personal') },
-    { key: 'storage', label: 'Total storage (TB)', color: COLORS.cyan, data: storageTotalSeries,
-      value: latest('storage_tb', 'Total'), base: first('storage_tb', 'Total'), decimals: 1 },
+    { key: 'accounts', label: 'Google Accounts', color: COLORS.blue, data: acctTotalSeries,
+      value: acctTotalSeries.at(-1)?.value ?? null, base: acctTotalSeries[0]?.value ?? null },
+    { key: 'storage', label: 'Google Storage', color: COLORS.cyan, data: storageTotalSeries,
+      value: storageUsedTb, base: first('storage_tb', 'Total'), decimals: 1 },
     { key: 'licenses', label: 'Active licenses', color: COLORS.violet, data: licDailyTotals,
       value: licTotal, base: licDailyTotals[0]?.value ?? null },
     { key: 'tickets', label: 'Open tickets', color: COLORS.orange, data: ticketDailyTotals,
@@ -360,6 +531,7 @@ export default function App() {
   const rangeLabel = activeRangeDays ? `${activeRangeDays}d` : 'custom range';
 
   const drillBarsData = withFill(drillData);
+  const acctBarsData = withFill(acctPanelData);
   const licBarsData = withFill(lic.latest.slice(0, 15).map(r => ({ name: r.license_name, value: Number(r.active_count) })));
   const deskBarsData = withFill(deskOpen);
 
@@ -367,12 +539,10 @@ export default function App() {
     <div className="dash-shell">
       <header className="dash-header">
         <div className="dash-header-row">
-          <div className="dash-title"><h1>Workspace Dashboard</h1></div>
+          <div className="dash-title"><h1>GTIS Metrics Dashboard</h1></div>
           <div className="dash-controls">
-            <nav className="crumbs">
-              <button onClick={() => setDrill([])}>All areas</button>
-              {drill.map((d, i) => <span key={i}>› <button onClick={() => setDrill(drill.slice(0, i + 1))}>{d}</button></span>)}
-            </nav>
+            <ScopeDropdown hierarchy={hierarchy} isAllSelected={isAllSelected} nodeState={nodeState}
+                           isOuChecked={isOuChecked} toggleSet={toggleSet} label={scopeLabel} />
             <div className="range-pills">
               {[7, 30, 90, 365].map(n => (
                 <button key={n} className={activeRangeDays === n ? 'active' : ''}
@@ -396,7 +566,21 @@ export default function App() {
 
       <main className="dash-main">
         <section className="kpi-grid">
-          {kpis.map(k => (
+          {kpis.map(k => k.key === 'storage' ? (
+            <a className="kpi-tile kpi-tile-clickable" href="#storage" key={k.key}>
+              <div className="kpi-label">{k.label}</div>
+              <div className="kpi-storage-row">
+                <UsageDonut used={storageUsedTb} quota={STORAGE_QUOTA_TB} />
+                <div>
+                  <div className="kpi-value-row">
+                    <div className="kpi-value">{k.valueLabel}<span className="kpi-storage-unit"> / {STORAGE_QUOTA_TB} TB</span></div>
+                  </div>
+                  {k.delta != null && <div className={`kpi-delta ${k.dir}`}>{k.delta > 0 ? '+' : ''}{k.delta}%</div>}
+                </div>
+              </div>
+              <div className="kpi-sub">{Math.round(storagePct)}% used · vs start of range: {scopeLabel}</div>
+            </a>
+          ) : (
             <div className="kpi-tile" key={k.key}>
               <div className="kpi-label">{k.label}</div>
               <div className="kpi-value-row">
@@ -420,13 +604,20 @@ export default function App() {
               </div>
               <p className="panel-sub">Click a bar to drill in · currently viewing {scopeLabel}</p>
               <RankedBars data={drillBarsData} height={Math.max(220, drillData.length * 30)} total={scopeTotal}
-                          clickable={drill.length < 2}
-                          onBarClick={d => drill.length < 2 && setDrill([...drill, d.name])} />
+                          clickable={drillLevel !== 'ou'} onBarClick={onDrillBarClick} />
             </div>
             <div className="panel">
-              <h2>Personal accounts by type — {rangeLabel} trend (stacked)</h2>
-              <StackedArea data={acctTypeSeries} keys={['Member', 'Employee', 'Volunteer', 'Contingent']} height={220} />
-              <Legend2 items={['Member', 'Employee', 'Volunteer', 'Contingent'].map((l, i) => ({ label: l, color: SERIES_COLORS[i] }))} />
+              <div className="panel-head">
+                <h2>Google Accounts</h2>
+                <span className="panel-note">{acctPanelTotal.toLocaleString()} in scope</span>
+              </div>
+              <p className="panel-sub">
+                {acctDrill
+                  ? <><button className="back-link" onClick={() => setAcctDrill(null)}>‹ Google Accounts</button> › Personal</>
+                  : 'Click Personal to break it out by type'}
+              </p>
+              <RankedBars data={acctBarsData} height={Math.max(160, acctPanelData.length * 34)} total={acctPanelTotal}
+                          clickable={!acctDrill} onBarClick={onAcctBarClick} />
             </div>
           </div>
         </section>

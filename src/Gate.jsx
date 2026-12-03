@@ -33,7 +33,7 @@ export default function Gate({ children }) {
   if (state === 'ok') return children;
   return (
     <div className="card" style={{ maxWidth: 420, margin: '15vh auto', textAlign: 'center' }}>
-      <h2 style={{ fontSize: 18, color: 'var(--text)' }}>Workspace Dashboard</h2>
+      <h2 style={{ fontSize: 18, color: 'var(--text)' }}>GTIS Metrics Dashboard</h2>
       {state === 'loading' && <p>Loading…</p>}
       {state === 'signedout' && <button onClick={signIn}>Sign in with SSO</button>}
       {state === 'denied' && (<>
