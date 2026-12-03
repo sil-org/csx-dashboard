@@ -14,6 +14,7 @@ export default function Gate({ children }) {
       if (!active) return;
       if (error) { setMsg(error.message); return setState('denied'); }
       setState(data ? 'ok' : 'denied');
+      if (window.location.pathname !== '/') window.history.replaceState({}, '', '/');
     };
     supabase.auth.getSession().then(({ data }) => check(data.session));
     const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => check(session));
