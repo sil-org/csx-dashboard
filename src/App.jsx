@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
-  ResponsiveContainer, Legend,
+  LineChart, Line, AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
+  XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer,
 } from 'recharts';
 import { supabase } from './supabase.js';
 
 const iso = d => d.toISOString().slice(0, 10);
 const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
+const fmt = v => v == null ? '–' : Math.round(v).toLocaleString();
+const fmt1 = v => v == null ? '–' : Number(v).toFixed(1);
 
 // Page through results (Supabase caps a response at 1000 rows by default).
 async function fetchAll(build) {
@@ -23,6 +25,185 @@ const METRICS = [
   'accounts_personal', 'accounts_personal_by_type', 'accounts_other_by_type',
   'accounts_by_login_type', 'storage_tb', 'inbound_daily', 'unsupported_os_users',
 ];
+const OPEN = ['new', 'open', 'waiting', 'paused'];
+const STATUS_LABEL = { new: 'New', open: 'Open', waiting: 'Waiting', paused: 'Paused' };
+
+const COLORS = {
+  blue: '#005CB9', cyan: '#00A7E1', violet: '#93358D', orange: '#FF6B00', green: '#509E2F', yellow: '#FFB71B',
+};
+const SERIES_COLORS = [COLORS.blue, COLORS.cyan, COLORS.violet, COLORS.orange, COLORS.green, COLORS.yellow];
+const withFill = (list, palette = SERIES_COLORS) => list.map((d, i) => ({ ...d, fill: palette[i % palette.length] }));
+
+// ---- small chart building blocks, each wired for real hover (value + %) ----
+
+function StackTooltip({ active, payload, label, unit = '' }) {
+  if (!active || !payload?.length) return null;
+  const total = payload.reduce((a, p) => a + Number(p.value || 0), 0) || 1;
+  return (
+    <div className="tt">
+      {label != null && <div className="tt-label">{label}</div>}
+      {payload.slice().reverse().map(p => (
+        <div className="tt-row" key={p.dataKey}>
+          <span className="tt-swatch" style={{ background: p.color }} />
+          <span className="tt-name">{p.name}</span>
+          <span className="tt-val">{Number(p.value).toLocaleString()}{unit} <b>({Math.round((p.value / total) * 100)}%)</b></span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function rankedTooltip(total, unit = '') {
+  return function RankedTooltip({ active, payload }) {
+    if (!active || !payload?.length) return null;
+    const p = payload[0];
+    const pct = total ? Math.round((p.value / total) * 100) : 0;
+    return (
+      <div className="tt">
+        <div className="tt-row">
+          <span className="tt-swatch" style={{ background: p.payload.fill || COLORS.blue }} />
+          <span className="tt-name">{p.payload.name}</span>
+          <span className="tt-val">{Number(p.value).toLocaleString()}{unit} <b>({pct}%)</b></span>
+        </div>
+      </div>
+    );
+  };
+}
+
+function donutTooltip(total, unit = '') {
+  return function DonutTooltip({ active, payload }) {
+    if (!active || !payload?.length) return null;
+    const p = payload[0];
+    const pct = total ? Math.round((p.value / total) * 100) : 0;
+    return (
+      <div className="tt">
+        <div className="tt-row">
+          <span className="tt-swatch" style={{ background: p.payload.fill }} />
+          <span className="tt-name">{p.name}</span>
+          <span className="tt-val">{Number(p.value).toLocaleString()}{unit} <b>({pct}%)</b></span>
+        </div>
+      </div>
+    );
+  };
+}
+
+function sparkTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
+  return <div className="tt"><div className="tt-row"><span className="tt-val">{label}: {Number(payload[0].value).toLocaleString()}</span></div></div>;
+}
+
+function Sparkline({ data, color }) {
+  const gid = `spark-${color.replace('#', '')}`;
+  return (
+    <ResponsiveContainer width="100%" height={32}>
+      <AreaChart data={data} margin={{ top: 2, right: 0, bottom: 0, left: 0 }}>
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity={0.35} />
+            <stop offset="100%" stopColor={color} stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <Tooltip content={sparkTooltip} />
+        <Area type="monotone" dataKey="value" stroke={color} fill={`url(#${gid})`} strokeWidth={2} dot={false} isAnimationActive={false} />
+      </AreaChart>
+    </ResponsiveContainer>
+  );
+}
+
+function StackedArea({ data, keys, colors = SERIES_COLORS, height = 200, unit = '' }) {
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <AreaChart data={data} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
+        <XAxis dataKey="as_of" tick={{ fontSize: 11 }} minTickGap={24} />
+        <YAxis tick={{ fontSize: 11 }} width={40} />
+        <Tooltip content={p => <StackTooltip {...p} unit={unit} />} />
+        {keys.map((k, i) => (
+          <Area key={k} type="monotone" dataKey={k} stackId="1" stroke={colors[i % colors.length]}
+                fill={colors[i % colors.length]} fillOpacity={0.85} strokeWidth={1} isAnimationActive={false} />
+        ))}
+      </AreaChart>
+    </ResponsiveContainer>
+  );
+}
+
+function MultiLine({ data, keys, colors = SERIES_COLORS, height = 200, unit = '' }) {
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <LineChart data={data} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" vertical={false} />
+        <XAxis dataKey="as_of" tick={{ fontSize: 11 }} minTickGap={24} />
+        <YAxis tick={{ fontSize: 11 }} width={40} />
+        <Tooltip content={p => <StackTooltip {...p} unit={unit} />} />
+        {keys.map((k, i) => (
+          <Line key={k} type="monotone" dataKey={k} stroke={colors[i % colors.length]} strokeWidth={2} dot={false} isAnimationActive={false} />
+        ))}
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
+function RankedBars({ data, height, total, unit = '', onBarClick, clickable }) {
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <BarChart data={data} layout="vertical" margin={{ left: 8, right: 16 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" horizontal={false} />
+        <XAxis type="number" tick={{ fontSize: 11 }} />
+        <YAxis type="category" dataKey="name" tick={{ fontSize: 12 }} width={170} />
+        <Tooltip content={rankedTooltip(total, unit)} cursor={{ fill: 'rgba(0,92,185,0.06)' }} />
+        <Bar dataKey="value" radius={[0, 4, 4, 0]}
+             onClick={onBarClick}
+             style={{ cursor: clickable ? 'pointer' : 'default' }}>
+          {data.map((d, i) => <Cell key={i} fill={d.fill || COLORS.blue} />)}
+        </Bar>
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
+function Donut({ data, colors = SERIES_COLORS, size = 150, centerValue, centerLabel }) {
+  const total = data.reduce((a, d) => a + Number(d.value || 0), 0) || 1;
+  const filled = withFill(data, colors);
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
+      <div style={{ position: 'relative', width: size, height: size, flex: 'none' }}>
+        <ResponsiveContainer width={size} height={size}>
+          <PieChart>
+            <Tooltip content={donutTooltip(total, ' TB')} />
+            <Pie data={filled} dataKey="value" nameKey="name" innerRadius={size * 0.32} outerRadius={size * 0.47}
+                 paddingAngle={1} stroke="#fff" strokeWidth={2} isAnimationActive={false}>
+              {filled.map((d, i) => <Cell key={d.name} fill={d.fill} />)}
+            </Pie>
+          </PieChart>
+        </ResponsiveContainer>
+        <div className="donut-center">
+          <div className="donut-center-value">{centerValue}</div>
+          <div className="donut-center-label">{centerLabel}</div>
+        </div>
+      </div>
+      <div className="legend-col">
+        {filled.map(d => (
+          <div className="legend-row" key={d.name}>
+            <span className="legend-name"><span className="legend-dot" style={{ background: d.fill }} />{d.name}</span>
+            <span className="legend-val">{Number(d.value).toLocaleString()} <span className="legend-pct">· {Math.round((d.value / total) * 100)}%</span></span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Legend2({ items }) {
+  return (
+    <div className="legend-row-wrap">
+      {items.map(it => (
+        <div className="legend-chip" key={it.label}>
+          <span className="legend-dot" style={{ background: it.color }} />{it.label}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function App() {
   const [from, setFrom] = useState(daysAgo(90));
@@ -61,6 +242,11 @@ export default function App() {
     const r = rows.filter(x => x.metric === metric && x.dim === dim);
     return r.length ? Number(r[r.length - 1].value) : null;
   };
+  const first = (metric, dim = '') => {
+    const r = rows.filter(x => x.metric === metric && x.dim === dim);
+    return r.length ? Number(r[0].value) : null;
+  };
+  const pctDelta = (f, l) => (f == null || l == null || f === 0) ? null : Math.round(((l - f) / f) * 1000) / 10;
 
   // Drill-down: latest day of accounts_by_ou in range, grouped by the current level.
   const drillData = useMemo(() => {
@@ -82,6 +268,8 @@ export default function App() {
     return Object.entries(acc).map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value);
   }, [ouRows, sco, drill]);
+  const scopeTotal = drillData.reduce((a, b) => a + b.value, 0);
+  const scopeLabel = drill.length ? drill.join(' › ') : 'All areas';
 
   // OU codes implied by the current drill-down (null = no filter). Drives licenses + helpdesk.
   const selectedOus = useMemo(() => {
@@ -115,7 +303,6 @@ export default function App() {
 
   if (error) return <div className="err">Could not load data: {error}</div>;
 
-  const OPEN = ['new', 'open', 'waiting', 'paused'];
   const pivot = (list, keyField, valField) => {
     const by = {};
     list.forEach(r => { (by[r.as_of] ||= { as_of: r.as_of })[r[keyField]] = Number(r[valField]); });
@@ -129,89 +316,188 @@ export default function App() {
   const deskOpen = Object.entries(openRows.reduce((m, r) => {
     m[r.desk_slug || '(none)'] = (m[r.desk_slug || '(none)'] || 0) + Number(r.ticket_count); return m;
   }, {})).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
-  const hBar = (data, h) => (
-    <ResponsiveContainer width="100%" height={h}>
-      <BarChart data={data} layout="vertical" margin={{ left: 60 }}>
-        <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
-        <XAxis type="number" tick={{ fontSize: 11 }} />
-        <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={190} />
-        <Tooltip /><Bar dataKey="value" fill="var(--accent)" />
-      </BarChart>
-    </ResponsiveContainer>
-  );
 
-  const lines = (data, keys) => (
-    <ResponsiveContainer width="100%" height={240}>
-      <LineChart data={data}>
-        <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
-        <XAxis dataKey="as_of" tick={{ fontSize: 11 }} />
-        <YAxis tick={{ fontSize: 11 }} domain={['auto', 'auto']} />
-        <Tooltip />{keys.length > 1 && <Legend />}
-        {keys.map((k, i) => <Line key={k} dataKey={k} dot={false} strokeWidth={2}
-          stroke={['#2563eb', '#d97706', '#059669', '#9333ea', '#dc2626', '#0891b2', '#be185d', '#65a30d'][i % 8]} />)}
-      </LineChart>
-    </ResponsiveContainer>
-  );
+  // per-day totals for KPI sparklines (licenses: approximated from the top-8 series; tickets: exact)
+  const licDailyTotals = useMemo(() => {
+    const by = {};
+    lic.series.forEach(r => { by[r.as_of] = (by[r.as_of] || 0) + Number(r.active_count); });
+    return Object.entries(by).sort(([a], [b]) => a < b ? -1 : 1).map(([as_of, value]) => ({ as_of, value }));
+  }, [lic.series]);
+  const ticketDailyTotals = useMemo(() => {
+    const by = {};
+    hd.series.filter(r => OPEN.includes(r.status)).forEach(r => { by[r.as_of] = (by[r.as_of] || 0) + Number(r.ticket_count); });
+    return Object.entries(by).sort(([a], [b]) => a < b ? -1 : 1).map(([as_of, value]) => ({ as_of, value }));
+  }, [hd.series]);
+
+  const acctSeries = series('accounts_personal');
+  const storageSeriesAll = series('storage_tb');
+  const storageTotalSeries = storageSeriesAll.map(r => ({ as_of: r.as_of, value: r.Total }));
+  const acctTypeSeries = series('accounts_personal_by_type');
+  const mailSeries = series('inbound_daily');
+  const ticketTrendData = pivot(hd.series.filter(r => OPEN.includes(r.status)), 'status', 'ticket_count');
+  const licSeriesPivot = pivot(lic.series, 'license_name', 'active_count');
+  const storageLatestData = ['Email', 'Drive', 'Shared Drive', 'Photos'].map(name => ({ name, value: latest('storage_tb', name) ?? 0 }));
+
+  const kpiDefs = [
+    { key: 'accounts', label: 'Personal accounts', color: COLORS.blue, data: acctSeries,
+      value: latest('accounts_personal'), base: first('accounts_personal') },
+    { key: 'storage', label: 'Total storage (TB)', color: COLORS.cyan, data: storageTotalSeries,
+      value: latest('storage_tb', 'Total'), base: first('storage_tb', 'Total'), decimals: 1 },
+    { key: 'licenses', label: 'Active licenses', color: COLORS.violet, data: licDailyTotals,
+      value: licTotal, base: licDailyTotals[0]?.value ?? null },
+    { key: 'tickets', label: 'Open tickets', color: COLORS.orange, data: ticketDailyTotals,
+      value: openNow, base: ticketDailyTotals[0]?.value ?? null },
+  ];
+  const kpis = kpiDefs.map(k => {
+    const delta = pctDelta(k.base, k.value);
+    return {
+      ...k, delta, dir: delta == null ? null : (delta >= 0 ? 'up' : 'down'),
+      valueLabel: k.value == null ? '–' : (k.decimals ? fmt1(k.value) : fmt(k.value)),
+    };
+  });
+
+  const activeRangeDays = [7, 30, 90, 365].find(n => from === daysAgo(n) && to === iso(new Date()));
+  const rangeLabel = activeRangeDays ? `${activeRangeDays}d` : 'custom range';
+
+  const drillBarsData = withFill(drillData);
+  const licBarsData = withFill(lic.latest.slice(0, 15).map(r => ({ name: r.license_name, value: Number(r.active_count) })));
+  const deskBarsData = withFill(deskOpen);
 
   return (
-    <>
-      <header>
-        <h1>Workspace Dashboard</h1>
-        <label>From<input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
-        <label>To<input type="date" value={to} onChange={e => setTo(e.target.value)} /></label>
-        {[7, 30, 90, 365].map(n =>
-          <button key={n} onClick={() => { setFrom(daysAgo(n)); setTo(iso(new Date())); }}>{n}d</button>)}
-      </header>
-      <main>
-        <div className="card"><h2>Personal accounts (latest)</h2>
-          <div className="big">{latest('accounts_personal')?.toLocaleString() ?? '–'}</div></div>
-        <div className="card"><h2>Total storage, TB (latest)</h2>
-          <div className="big">{latest('storage_tb', 'Total')?.toLocaleString() ?? '–'}</div></div>
-
-        <div className="card wide">
-          <h2>Accounts by SCO — click a bar to drill down</h2>
-          <div className="crumbs">
-            <button onClick={() => setDrill([])}>All areas</button>
-            {drill.map((d, i) => <span key={i}>› <button onClick={() => setDrill(drill.slice(0, i + 1))}>{d}</button></span>)}
+    <div className="dash-shell">
+      <header className="dash-header">
+        <div className="dash-header-row">
+          <div className="dash-title"><h1>Workspace Dashboard</h1></div>
+          <div className="dash-controls">
+            <nav className="crumbs">
+              <button onClick={() => setDrill([])}>All areas</button>
+              {drill.map((d, i) => <span key={i}>› <button onClick={() => setDrill(drill.slice(0, i + 1))}>{d}</button></span>)}
+            </nav>
+            <div className="range-pills">
+              {[7, 30, 90, 365].map(n => (
+                <button key={n} className={activeRangeDays === n ? 'active' : ''}
+                        onClick={() => { setFrom(daysAgo(n)); setTo(iso(new Date())); }}>{n}d</button>
+              ))}
+            </div>
+            <div className="custom-range">
+              <input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="Range start" />
+              <span>–</span>
+              <input type="date" value={to} onChange={e => setTo(e.target.value)} aria-label="Range end" />
+            </div>
           </div>
-          <ResponsiveContainer width="100%" height={Math.max(220, drillData.length * 26)}>
-            <BarChart data={drillData} layout="vertical" margin={{ left: 80 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
-              <XAxis type="number" tick={{ fontSize: 11 }} />
-              <YAxis type="category" dataKey="name" tick={{ fontSize: 11 }} width={170} />
-              <Tooltip />
-              <Bar dataKey="value" fill="var(--accent)"
-                onClick={d => drill.length < 2 && setDrill([...drill, d.name])}
-                cursor={drill.length < 2 ? 'pointer' : 'default'} />
-            </BarChart>
-          </ResponsiveContainer>
         </div>
+        <nav className="subnav">
+          <a href="#accounts">Accounts</a>
+          <a href="#storage">Storage &amp; mail</a>
+          <a href="#licenses">Licenses</a>
+          <a href="#helpdesk">Helpdesk</a>
+        </nav>
+      </header>
 
-        <div className="card"><h2>Active licenses (latest){scope}</h2>
-          <div className="big">{licTotal.toLocaleString()}</div></div>
-        <div className="card"><h2>Open tickets (latest){scope}</h2>
-          <div className="big">{openNow.toLocaleString()}</div></div>
-        <div className="card wide"><h2>Active licenses per day, top 8 catalog items{scope}</h2>
-          {lines(pivot(lic.series, 'license_name', 'active_count'), licNames)}</div>
-        <div className="card"><h2>Active licenses by catalog item (latest){scope}</h2>
-          {hBar(lic.latest.slice(0, 15).map(r => ({ name: r.license_name, value: Number(r.active_count) })),
-                Math.max(220, Math.min(15, lic.latest.length) * 26))}</div>
-        <div className="card"><h2>Open tickets per day{scope}</h2>
-          {lines(pivot(hd.series.filter(r => OPEN.includes(r.status)), 'status', 'ticket_count'), OPEN)}</div>
-        <div className="card"><h2>Open tickets by desk (latest){scope}</h2>
-          {hBar(deskOpen, Math.max(160, deskOpen.length * 30))}</div>
+      <main className="dash-main">
+        <section className="kpi-grid">
+          {kpis.map(k => (
+            <div className="kpi-tile" key={k.key}>
+              <div className="kpi-label">{k.label}</div>
+              <div className="kpi-value-row">
+                <div className="kpi-value">{k.valueLabel}</div>
+                {k.delta != null && <div className={`kpi-delta ${k.dir}`}>{k.delta > 0 ? '+' : ''}{k.delta}%</div>}
+              </div>
+              <div role="img" aria-label={`${k.label} trend over the selected range`}>
+                <Sparkline data={k.data} color={k.color} />
+              </div>
+              <div className="kpi-sub">vs start of range · scope: {scopeLabel}</div>
+            </div>
+          ))}
+        </section>
 
-        <div className="card"><h2>Personal accounts by type</h2>
-          {lines(series('accounts_personal_by_type'), ['Member', 'Employee', 'Volunteer', 'Contingent'])}</div>
-        <div className="card"><h2>Storage (TB)</h2>
-          {lines(series('storage_tb'), ['Email', 'Drive', 'Photos', 'Shared Drive'])}</div>
-        <div className="card"><h2>Inbound mail (daily)</h2>
-          {lines(series('inbound_daily'), ['Delivered', 'Rejected', 'Spam'])}</div>
-        <div className="card"><h2>Login type</h2>
-          {lines(series('accounts_by_login_type'), ['IDP LogIn', 'Google LogIn'])}</div>
-        <div className="card"><h2>Unsupported OS users</h2>
-          {lines(series('unsupported_os_users'), ['Android', 'iOS', 'Mac', 'Windows'])}</div>
+        <section id="accounts" className="dash-section">
+          <div className="panel-row">
+            <div className="panel">
+              <div className="panel-head">
+                <h2>Accounts by SCO</h2>
+                <span className="panel-note">{scopeTotal.toLocaleString()} in scope</span>
+              </div>
+              <p className="panel-sub">Click a bar to drill in · currently viewing {scopeLabel}</p>
+              <RankedBars data={drillBarsData} height={Math.max(220, drillData.length * 30)} total={scopeTotal}
+                          clickable={drill.length < 2}
+                          onBarClick={d => drill.length < 2 && setDrill([...drill, d.name])} />
+            </div>
+            <div className="panel">
+              <h2>Personal accounts by type — {rangeLabel} trend (stacked)</h2>
+              <StackedArea data={acctTypeSeries} keys={['Member', 'Employee', 'Volunteer', 'Contingent']} height={220} />
+              <Legend2 items={['Member', 'Employee', 'Volunteer', 'Contingent'].map((l, i) => ({ label: l, color: SERIES_COLORS[i] }))} />
+            </div>
+          </div>
+        </section>
+
+        <section id="storage" className="dash-section">
+          <h2 className="section-title">Storage &amp; mail</h2>
+          <div className="panel-row">
+            <div className="panel">
+              <h3>Storage by service (latest)</h3>
+              <Donut data={storageLatestData} centerValue={fmt1(latest('storage_tb', 'Total'))} centerLabel="TB total" />
+            </div>
+            <div className="panel wide">
+              <h3>Storage (TB) — {rangeLabel} trend (stacked)</h3>
+              <StackedArea data={storageSeriesAll} keys={['Email', 'Drive', 'Shared Drive', 'Photos']} height={160} unit=" TB" />
+            </div>
+            <div className="panel wide">
+              <h3>Inbound mail — {rangeLabel} trend (stacked)</h3>
+              <StackedArea data={mailSeries} keys={['Delivered', 'Rejected', 'Spam']} colors={[COLORS.blue, COLORS.green, COLORS.yellow]} height={160} />
+              <Legend2 items={[
+                { label: 'Delivered', color: COLORS.blue }, { label: 'Rejected', color: COLORS.green }, { label: 'Spam', color: COLORS.yellow },
+              ]} />
+            </div>
+          </div>
+        </section>
+
+        <section id="licenses" className="dash-section">
+          <h2 className="section-title">Licenses{scope}</h2>
+          <div className="panel-row">
+            <div className="panel">
+              <h3>Active licenses by catalog item (latest)</h3>
+              <RankedBars data={licBarsData} height={Math.max(220, Math.min(15, lic.latest.length) * 26)} total={licTotal} />
+            </div>
+            <div className="panel">
+              <h3>Active licenses, top 8 — {rangeLabel} trend</h3>
+              <MultiLine data={licSeriesPivot} keys={licNames} height={200} />
+              <Legend2 items={licNames.map((l, i) => ({ label: l, color: SERIES_COLORS[i % SERIES_COLORS.length] }))} />
+            </div>
+          </div>
+        </section>
+
+        <section id="helpdesk" className="dash-section">
+          <h2 className="section-title">Helpdesk{scope}</h2>
+          <div className="panel-row">
+            <div className="panel">
+              <h3>Open tickets by desk (latest)</h3>
+              <RankedBars data={deskBarsData} height={Math.max(160, deskOpen.length * 30)} total={openNow} />
+            </div>
+            <div className="panel">
+              <h3>Open tickets by status — {rangeLabel} trend (stacked)</h3>
+              <StackedArea data={ticketTrendData} keys={OPEN} height={200} />
+              <Legend2 items={OPEN.map((s, i) => ({ label: STATUS_LABEL[s], color: SERIES_COLORS[i] }))} />
+            </div>
+          </div>
+        </section>
+
+        <section className="dash-section">
+          <h2 className="section-title">Other metrics</h2>
+          <div className="panel-row">
+            <div className="panel">
+              <h3>Login type</h3>
+              <MultiLine data={series('accounts_by_login_type')} keys={['IDP LogIn', 'Google LogIn']} colors={[COLORS.blue, COLORS.cyan]} height={180} />
+            </div>
+            <div className="panel">
+              <h3>Unsupported OS users</h3>
+              <MultiLine data={series('unsupported_os_users')} keys={['Android', 'iOS', 'Mac', 'Windows']} height={180} />
+            </div>
+          </div>
+        </section>
+
+        <div className="footnote">Data refreshes nightly at 05:10 UTC from Google Workspace, the license manager and the helpdesk.</div>
       </main>
-    </>
+    </div>
   );
 }
