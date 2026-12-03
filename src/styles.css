@@ -78,6 +78,11 @@ a.kpi-tile { text-decoration:none; color:inherit; }
 .kpi-storage-pct { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; }
 .kpi-storage-unit { font-size:13px; font-weight:400; color:var(--muted); }
 
+.kpi-donut-row { display:flex; align-items:center; gap:12px; }
+.kpi-mini-legend { display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); min-width:0; }
+.kpi-mini-legend-row { display:flex; align-items:center; gap:5px; white-space:nowrap; }
+.kpi-mini-legend-row b { margin-left:auto; color:var(--text); font-weight:700; }
+
 .back-link { all:unset; cursor:pointer; color:var(--accent); font-weight:600; }
 
 .dash-section { display:flex; flex-direction:column; gap:16px; scroll-margin-top:120px; }

@@ -165,7 +165,7 @@ function RankedBars({ data, height, total, unit = '', onBarClick, clickable }) {
   );
 }
 
-function Donut({ data, colors = SERIES_COLORS, size = 150, centerValue, centerLabel }) {
+function Donut({ data, colors = SERIES_COLORS, size = 150, unit = '', centerValue, centerLabel }) {
   const total = data.reduce((a, d) => a + Number(d.value || 0), 0) || 1;
   const filled = withFill(data, colors);
   return (
@@ -173,7 +173,7 @@ function Donut({ data, colors = SERIES_COLORS, size = 150, centerValue, centerLa
       <div style={{ position: 'relative', width: size, height: size, flex: 'none' }}>
         <ResponsiveContainer width={size} height={size}>
           <PieChart>
-            <Tooltip content={donutTooltip(total, ' TB')} />
+            <Tooltip content={donutTooltip(total, unit)} />
             <Pie data={filled} dataKey="value" nameKey="name" innerRadius={size * 0.32} outerRadius={size * 0.47}
                  paddingAngle={1} stroke="#fff" strokeWidth={2} isAnimationActive={false}>
               {filled.map((d, i) => <Cell key={d.name} fill={d.fill} />)}
@@ -190,6 +190,35 @@ function Donut({ data, colors = SERIES_COLORS, size = 150, centerValue, centerLa
           <div className="legend-row" key={d.name}>
             <span className="legend-name"><span className="legend-dot" style={{ background: d.fill }} />{d.name}</span>
             <span className="legend-val">{Number(d.value).toLocaleString()} <span className="legend-pct">· {Math.round((d.value / total) * 100)}%</span></span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Compact donut + mini legend for a KPI tile: a few named categories, no center readout.
+function MiniDonut({ data, size = 60 }) {
+  const total = data.reduce((a, d) => a + Number(d.value || 0), 0) || 1;
+  const filled = withFill(data);
+  return (
+    <div className="kpi-donut-row">
+      <div className="kpi-storage-donut" style={{ width: size, height: size }}>
+        <ResponsiveContainer width={size} height={size}>
+          <PieChart>
+            <Tooltip content={donutTooltip(total)} />
+            <Pie data={filled} dataKey="value" nameKey="name" innerRadius={size * 0.36} outerRadius={size * 0.5}
+                 paddingAngle={1} stroke="var(--card)" strokeWidth={1} isAnimationActive={false}>
+              {filled.map(d => <Cell key={d.name} fill={d.fill} />)}
+            </Pie>
+          </PieChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="kpi-mini-legend">
+        {filled.map(d => (
+          <div className="kpi-mini-legend-row" key={d.name}>
+            <span className="legend-dot" style={{ background: d.fill }} />{d.name}
+            <b>{Number(d.value).toLocaleString()}</b>
           </div>
         ))}
       </div>
@@ -509,9 +538,10 @@ export default function App() {
   const licSeriesPivot = pivot(lic.series, 'license_name', 'active_count');
   const storageLatestData = ['Email', 'Drive', 'Shared Drive', 'Photos'].map(name => ({ name, value: latest('storage_tb', name) ?? 0 }));
 
+  const acctGrandTotal = acctTopData.reduce((a, b) => a + b.value, 0);
   const kpiDefs = [
     { key: 'accounts', label: 'Google Accounts', color: COLORS.blue, data: acctTotalSeries,
-      value: acctTotalSeries.at(-1)?.value ?? null, base: acctTotalSeries[0]?.value ?? null },
+      value: acctGrandTotal, base: acctTotalSeries[0]?.value ?? null },
     { key: 'storage', label: 'Google Storage', color: COLORS.cyan, data: storageTotalSeries,
       value: storageUsedTb, base: first('storage_tb', 'Total'), decimals: 1 },
     { key: 'licenses', label: 'Active licenses', color: COLORS.violet, data: licDailyTotals,
@@ -566,33 +596,47 @@ export default function App() {
 
       <main className="dash-main">
         <section className="kpi-grid">
-          {kpis.map(k => k.key === 'storage' ? (
-            <a className="kpi-tile kpi-tile-clickable" href="#storage" key={k.key}>
-              <div className="kpi-label">{k.label}</div>
-              <div className="kpi-storage-row">
-                <UsageDonut used={storageUsedTb} quota={STORAGE_QUOTA_TB} />
-                <div>
-                  <div className="kpi-value-row">
-                    <div className="kpi-value">{k.valueLabel}<span className="kpi-storage-unit"> / {STORAGE_QUOTA_TB} TB</span></div>
+          {kpis.map(k => {
+            if (k.key === 'storage') return (
+              <a className="kpi-tile kpi-tile-clickable" href="#storage" key={k.key}>
+                <div className="kpi-label">{k.label}</div>
+                <div className="kpi-storage-row">
+                  <UsageDonut used={storageUsedTb} quota={STORAGE_QUOTA_TB} />
+                  <div>
+                    <div className="kpi-value-row">
+                      <div className="kpi-value">{k.valueLabel}<span className="kpi-storage-unit"> / {STORAGE_QUOTA_TB} TB</span></div>
+                    </div>
+                    {k.delta != null && <div className={`kpi-delta ${k.dir}`}>{k.delta > 0 ? '+' : ''}{k.delta}%</div>}
                   </div>
+                </div>
+                <div className="kpi-sub">{Math.round(storagePct)}% used · vs start of range: {scopeLabel}</div>
+              </a>
+            );
+            if (k.key === 'accounts') return (
+              <a className="kpi-tile kpi-tile-clickable" href="#accounts" key={k.key}>
+                <div className="kpi-value-row">
+                  <div className="kpi-label">{k.label}</div>
+                  <div className="kpi-value" style={{ marginLeft: 'auto' }}>{k.valueLabel}</div>
                   {k.delta != null && <div className={`kpi-delta ${k.dir}`}>{k.delta > 0 ? '+' : ''}{k.delta}%</div>}
                 </div>
+                <MiniDonut data={acctTopData} />
+                <div className="kpi-sub">vs start of range · scope: {scopeLabel}</div>
+              </a>
+            );
+            return (
+              <div className="kpi-tile" key={k.key}>
+                <div className="kpi-label">{k.label}</div>
+                <div className="kpi-value-row">
+                  <div className="kpi-value">{k.valueLabel}</div>
+                  {k.delta != null && <div className={`kpi-delta ${k.dir}`}>{k.delta > 0 ? '+' : ''}{k.delta}%</div>}
+                </div>
+                <div role="img" aria-label={`${k.label} trend over the selected range`}>
+                  <Sparkline data={k.data} color={k.color} />
+                </div>
+                <div className="kpi-sub">vs start of range · scope: {scopeLabel}</div>
               </div>
-              <div className="kpi-sub">{Math.round(storagePct)}% used · vs start of range: {scopeLabel}</div>
-            </a>
-          ) : (
-            <div className="kpi-tile" key={k.key}>
-              <div className="kpi-label">{k.label}</div>
-              <div className="kpi-value-row">
-                <div className="kpi-value">{k.valueLabel}</div>
-                {k.delta != null && <div className={`kpi-delta ${k.dir}`}>{k.delta > 0 ? '+' : ''}{k.delta}%</div>}
-              </div>
-              <div role="img" aria-label={`${k.label} trend over the selected range`}>
-                <Sparkline data={k.data} color={k.color} />
-              </div>
-              <div className="kpi-sub">vs start of range · scope: {scopeLabel}</div>
-            </div>
-          ))}
+            );
+          })}
         </section>
 
         <section id="accounts" className="dash-section">
@@ -627,7 +671,7 @@ export default function App() {
           <div className="panel-row">
             <div className="panel">
               <h3>Storage by service (latest)</h3>
-              <Donut data={storageLatestData} centerValue={fmt1(latest('storage_tb', 'Total'))} centerLabel="TB total" />
+              <Donut data={storageLatestData} unit=" TB" centerValue={fmt1(latest('storage_tb', 'Total'))} centerLabel="TB total" />
             </div>
             <div className="panel wide">
               <h3>Storage (TB) — {rangeLabel} trend (stacked)</h3>
