@@ -498,27 +498,22 @@ export default function App() {
     return Object.entries(by).sort(([a], [b]) => a < b ? -1 : 1).map(([as_of, value]) => ({ as_of, value }));
   }, [hd.series]);
 
-  // Google Accounts = Personal + Delegated + Functional + Service (+ any leftover other-by-type
-  // dims, rolled into "Other" so nothing is silently dropped from the KPI total).
+  // Google Accounts = Personal + Delegated + Functional + Service. Admin/Machine/Other are a
+  // sub-breakdown of Service (not in MA), already included in its count — not added on top.
+  const ACCT_OTHER_DIMS = ['Delegated', 'Functional', 'Service (not in MA)'];
   const acctTotalSeries = useMemo(() => {
     const by = {};
-    rows.filter(r => r.metric === 'accounts_personal' || r.metric === 'accounts_other_by_type')
+    rows.filter(r => r.metric === 'accounts_personal'
+      || (r.metric === 'accounts_other_by_type' && ACCT_OTHER_DIMS.includes(r.dim)))
       .forEach(r => { by[r.as_of] = (by[r.as_of] || 0) + Number(r.value); });
     return Object.entries(by).sort(([a], [b]) => a < b ? -1 : 1).map(([as_of, value]) => ({ as_of, value }));
   }, [rows]);
-  const acctTopData = useMemo(() => {
-    const leftover = (latest('accounts_other_by_type', 'Admin') ?? 0)
-      + (latest('accounts_other_by_type', 'Machine') ?? 0)
-      + (latest('accounts_other_by_type', 'Other') ?? 0);
-    const list = [
-      { name: 'Personal', value: latest('accounts_personal') ?? 0 },
-      { name: 'Delegated', value: latest('accounts_other_by_type', 'Delegated') ?? 0 },
-      { name: 'Functional', value: latest('accounts_other_by_type', 'Functional') ?? 0 },
-      { name: 'Service', value: latest('accounts_other_by_type', 'Service (not in MA)') ?? 0 },
-    ];
-    if (leftover > 0) list.push({ name: 'Other', value: leftover });
-    return list.filter(d => d.value > 0).sort((a, b) => b.value - a.value);
-  }, [rows]);
+  const acctTopData = useMemo(() => ([
+    { name: 'Personal', value: latest('accounts_personal') ?? 0 },
+    { name: 'Delegated', value: latest('accounts_other_by_type', 'Delegated') ?? 0 },
+    { name: 'Functional', value: latest('accounts_other_by_type', 'Functional') ?? 0 },
+    { name: 'Service', value: latest('accounts_other_by_type', 'Service (not in MA)') ?? 0 },
+  ].filter(d => d.value > 0).sort((a, b) => b.value - a.value)), [rows]);
   const acctPersonalData = useMemo(() => (
     ['Member', 'Employee', 'Volunteer', 'Contingent']
       .map(name => ({ name, value: latest('accounts_personal_by_type', name) ?? 0 }))
@@ -679,9 +674,9 @@ export default function App() {
             </div>
             <div className="panel wide">
               <h3>Inbound mail — {rangeLabel} trend (stacked)</h3>
-              <StackedArea data={mailSeries} keys={['Delivered', 'Rejected', 'Spam']} colors={[COLORS.blue, COLORS.green, COLORS.yellow]} height={160} />
+              <StackedArea data={mailSeries} keys={['Rejected', 'Spam', 'Delivered']} colors={[COLORS.green, COLORS.yellow, COLORS.blue]} height={160} />
               <Legend2 items={[
-                { label: 'Delivered', color: COLORS.blue }, { label: 'Rejected', color: COLORS.green }, { label: 'Spam', color: COLORS.yellow },
+                { label: 'Rejected', color: COLORS.green }, { label: 'Spam', color: COLORS.yellow }, { label: 'Delivered', color: COLORS.blue },
               ]} />
             </div>
           </div>
